@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "Orogram",
@@ -20,6 +21,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "7b61a199-71c7-44c4-87e7-f7572c44fcc7"
+      }
     }
   }
 }
+
