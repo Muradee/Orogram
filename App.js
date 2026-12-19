@@ -1,5 +1,6 @@
 
-import React, { useState } from "react";
+import "react-native-url-polyfill/auto";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -7,7 +8,11 @@ import {
   ScrollView,
   SafeAreaView,
   TouchableOpacity,
+  TextInput,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { createClient } from "@supabase/supabase-js";
@@ -15,11 +20,18 @@ import { createClient } from "@supabase/supabase-js";
 // Supabase configuration
 const SUPABASE_URL = "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Asitti publishable key HAARAA kee galchi.
-// Key kee nama kamiifuu hin qoodin.
+// Asitti Publishable Key kee galchi.
+// Secret Key hin galchin.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    storage: AsyncStorage,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false,
+  },
+});
 
 const stories = [
   { name: "My Story", color: "#8B5CF6", own: true },
@@ -30,209 +42,309 @@ const stories = [
 ];
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [activeTab, setActiveTab] = useState("home");
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!error) setUser(data.session?.user ?? null);
+      setLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleAuth = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !password) {
+      Alert.alert("Odeeffannoo", "Email fi password guuti.");
+      return;
+    }
+
+    if (password.length < 6) {
+      Alert.alert("Password", "Password yoo xiqqaate qubee 6 qabaachuu qaba.");
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      if (isSignUp) {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: password,
+        });
+
+        if (error) throw error;
+
+        if (data.session) {
+          setUser(data.session.user);
+          Alert.alert("Baga nagaan dhuftan!", "Account keessan uumameera.");
+        } else {
+          Alert.alert(
+            "Email keessan mirkaneessaa",
+            "Email keessan irratti ergaa mirkaneessaa ilaalaa. Erga mirkaneessitanii booda Login godhaa."
+          );
+          setIsSignUp(false);
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password: password,
+        });
+
+        if (error) throw error;
+
+        setUser(data.user);
+        setPassword("");
+      }
+    } catch (error) {
+      Alert.alert("Dogoggora", error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      Alert.alert("Dogoggora", error.message);
+    } else {
+      setUser(null);
+      setActiveTab("home");
+      setPassword("");
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.loading}>
+        <ActivityIndicator size="large" color="#8B5CF6" />
+        <Text style={styles.loadingText}>Orogram banamaa jira...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!user) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+        <ScrollView contentContainerStyle={styles.authContainer}>
+          <View style={styles.authLogo}>
+            <Ionicons name="planet" size={48} color="#8B5CF6" />
+            <Text style={styles.logo}>Orogram</Text>
+            <Text style={styles.tagline}>Connect with the world</Text>
+          </View>
+
+          <Text style={styles.authTitle}>
+            {isSignUp ? "Create Account" : "Welcome Back"}
+          </Text>
+          <Text style={styles.authSubtitle}>
+            {isSignUp
+              ? "Orogram irratti account haaraa bani."
+              : "Orogram account keetti seeni."}
+          </Text>
+
+          <TextInput
+            style={styles.input}
+            placeholder="Email address"
+            placeholderTextColor="#999"
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+
+          <TextInput
+            style={styles.input}
+            placeholder="Password (at least 6 characters)"
+            placeholderTextColor="#999"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+
+          <TouchableOpacity
+            style={[styles.authButton, busy && styles.disabledButton]}
+            onPress={handleAuth}
+            disabled={busy}
+          >
+            {busy ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.authButtonText}>
+                {isSignUp ? "Sign Up" : "Login"}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.switchButton}
+            onPress={() => setIsSignUp(!isSignUp)}
+            disabled={busy}
+          >
+            <Text style={styles.switchText}>
+              {isSignUp
+                ? "Already have an account? Login"
+                : "Don't have an account? Sign Up"}
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
 
-      {/* Header */}
       <View style={styles.header}>
         <Text style={styles.logo}>Orogram</Text>
-
         <View style={styles.headerIcons}>
-          <TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveTab("create")}>
             <Ionicons name="add-circle-outline" size={27} color="#222" />
           </TouchableOpacity>
-          <TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveTab("notifications")}>
             <Ionicons name="heart-outline" size={27} color="#222" />
           </TouchableOpacity>
-          <TouchableOpacity>
+          <TouchableOpacity onPress={() => setActiveTab("messages")}>
             <Ionicons name="paper-plane-outline" size={27} color="#222" />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Home and Profile pages */}
       {activeTab === "home" ? (
-        <ScrollView showsVerticalScrollIndicator={false}>
-          {/* Stories */}
+        <ScrollView>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.stories}
           >
-            {stories.map((story) => (
-              <TouchableOpacity key={story.name} style={styles.story}>
+            {stories.map((story, index) => (
+              <TouchableOpacity key={index} style={styles.storyItem}>
                 <View
                   style={[
                     styles.storyCircle,
-                    { borderColor: story.color },
+                    { backgroundColor: story.color },
                   ]}
                 >
-                  <View style={styles.storyInner}>
-                    <Ionicons
-                      name={story.own ? "add" : "person"}
-                      size={30}
-                      color={story.color}
-                    />
-                  </View>
+                  <Ionicons
+                    name={story.own ? "add" : "person"}
+                    size={28}
+                    color="#fff"
+                  />
                 </View>
                 <Text style={styles.storyName}>{story.name}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
 
-          {/* Post 1 */}
-          <View style={styles.post}>
-            <View style={styles.postHeader}>
-              <View style={styles.avatar}>
-                <Ionicons name="person" size={22} color="#8B5CF6" />
+          {[1, 2, 3].map((post) => (
+            <View key={post} style={styles.post}>
+              <View style={styles.postHeader}>
+                <View style={styles.smallAvatar}>
+                  <Ionicons name="person" size={20} color="#fff" />
+                </View>
+                <Text style={styles.postUsername}>
+                  {post === 1 ? "Orogram User" : `User ${post}`}
+                </Text>
+                <Ionicons name="ellipsis-horizontal" size={22} color="#333" />
               </View>
 
-              <View style={styles.postUser}>
-                <Text style={styles.username}>Orogram User</Text>
-                <Text style={styles.location}>Welcome to Orogram</Text>
+              <View style={styles.postImage}>
+                <Ionicons name="image-outline" size={65} color="#B9A2F5" />
+                <Text style={styles.imagePlaceholder}>Your post appears here</Text>
               </View>
 
-              <Ionicons name="ellipsis-horizontal" size={24} color="#222" />
-            </View>
-
-            <View style={styles.postImage}>
-              <Ionicons name="image-outline" size={65} color="#A78BFA" />
-              <Text style={styles.imageText}>Your post will appear here</Text>
-            </View>
-
-            <View style={styles.postActions}>
-              <View style={styles.leftActions}>
-                <Ionicons name="heart-outline" size={27} color="#222" />
-                <Ionicons name="chatbubble-outline" size={25} color="#222" />
-                <Ionicons name="paper-plane-outline" size={25} color="#222" />
+              <View style={styles.postActions}>
+                <Ionicons name="heart-outline" size={26} color="#222" />
+                <Ionicons
+                  name="chatbubble-outline"
+                  size={25}
+                  color="#222"
+                />
+                <Ionicons
+                  name="paper-plane-outline"
+                  size={25}
+                  color="#222"
+                />
+                <View style={{ flex: 1 }} />
+                <Ionicons name="bookmark-outline" size={25} color="#222" />
               </View>
-              <Ionicons name="bookmark-outline" size={25} color="#222" />
+              <Text style={styles.postCaption}>Welcome to Orogram!</Text>
             </View>
-
-            <Text style={styles.caption}>
-              Welcome to Orogram! Share your moments with the world. 💜
-            </Text>
-          </View>
-
-          {/* Post 2 */}
-          <View style={styles.post}>
-            <View style={styles.postHeader}>
-              <View style={styles.avatar}>
-                <Ionicons name="person" size={22} color="#F472B6" />
-              </View>
-
-              <View style={styles.postUser}>
-                <Text style={styles.username}>Orogram Community</Text>
-                <Text style={styles.location}>Connecting people</Text>
-              </View>
-
-              <Ionicons name="ellipsis-horizontal" size={24} color="#222" />
-            </View>
-
-            <View style={[styles.postImage, styles.secondPost]}>
-              <Ionicons name="people-outline" size={65} color="#EC4899" />
-              <Text style={styles.imageText}>Connect with everyone</Text>
-            </View>
-
-            <View style={styles.postActions}>
-              <View style={styles.leftActions}>
-                <Ionicons name="heart-outline" size={27} color="#222" />
-                <Ionicons name="chatbubble-outline" size={25} color="#222" />
-                <Ionicons name="paper-plane-outline" size={25} color="#222" />
-              </View>
-              <Ionicons name="bookmark-outline" size={25} color="#222" />
-            </View>
-
-            <Text style={styles.caption}>
-              Orogram — Your world, your community. 🌍
-            </Text>
-          </View>
+          ))}
         </ScrollView>
       ) : activeTab === "profile" ? (
-        /* Profile Page */
-        <ScrollView showsVerticalScrollIndicator={false}>
-          <View style={styles.profileContainer}>
-            <View style={styles.profileAvatar}>
-              <Ionicons name="person" size={55} color="#8B5CF6" />
+        <ScrollView contentContainerStyle={styles.profile}>
+          <View style={styles.profileAvatar}>
+            <Ionicons name="person" size={48} color="#fff" />
+          </View>
+          <Text style={styles.profileName}>My Profile</Text>
+          <Text style={styles.profileEmail}>{user.email}</Text>
+
+          <View style={styles.profileStats}>
+            <View style={styles.stat}>
+              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statLabel}>Posts</Text>
             </View>
-
-            <Text style={styles.profileName}>Orogram User</Text>
-            <Text style={styles.profileBio}>
-              Welcome to my profile 💜
-            </Text>
-
-            <View style={styles.profileStats}>
-              <View style={styles.stat}>
-                <Text style={styles.statNumber}>0</Text>
-                <Text style={styles.statLabel}>Posts</Text>
-              </View>
-
-              <View style={styles.stat}>
-                <Text style={styles.statNumber}>0</Text>
-                <Text style={styles.statLabel}>Followers</Text>
-              </View>
-
-              <View style={styles.stat}>
-                <Text style={styles.statNumber}>0</Text>
-                <Text style={styles.statLabel}>Following</Text>
-              </View>
+            <View style={styles.stat}>
+              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statLabel}>Followers</Text>
             </View>
-
-            <TouchableOpacity style={styles.editButton}>
-              <Text style={styles.editButtonText}>Edit Profile</Text>
-            </TouchableOpacity>
-
-            <View style={styles.profileDivider} />
-
-            <View style={styles.emptyPosts}>
-              <Ionicons name="grid-outline" size={45} color="#8B5CF6" />
-              <Text style={styles.emptyPostsText}>No posts yet</Text>
+            <View style={styles.stat}>
+              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statLabel}>Following</Text>
             </View>
           </View>
+
+          <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+            <Ionicons name="log-out-outline" size={20} color="#fff" />
+            <Text style={styles.logoutText}>Logout</Text>
+          </TouchableOpacity>
         </ScrollView>
       ) : (
         <View style={styles.otherPage}>
-          <Ionicons name="construct-outline" size={45} color="#8B5CF6" />
+          <Ionicons name="construct-outline" size={55} color="#8B5CF6" />
           <Text style={styles.otherPageText}>Coming Soon</Text>
         </View>
       )}
 
-      {/* Bottom Navigation */}
       <View style={styles.bottomNav}>
-        <TouchableOpacity onPress={() => setActiveTab("home")}>
-          <Ionicons
-            name={activeTab === "home" ? "home" : "home-outline"}
-            size={26}
-            color={activeTab === "home" ? "#8B5CF6" : "#444"}
-          />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => setActiveTab("search")}>
-          <Ionicons name="search-outline" size={26} color="#444" />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => setActiveTab("create")}>
-          <Ionicons name="add-circle-outline" size={28} color="#444" />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => setActiveTab("reels")}>
-          <Ionicons name="videocam-outline" size={27} color="#444" />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => setActiveTab("profile")}>
-          <Ionicons
-            name={
-              activeTab === "profile"
-                ? "person-circle"
-                : "person-circle-outline"
-            }
-            size={28}
-            color={activeTab === "profile" ? "#8B5CF6" : "#444"}
-          />
-        </TouchableOpacity>
+        {[
+          ["home", "home-outline"],
+          ["search", "search-outline"],
+          ["create", "add-circle-outline"],
+          ["reels", "videocam-outline"],
+          ["profile", "person-circle-outline"],
+        ].map(([tab, icon]) => (
+          <TouchableOpacity
+            key={tab}
+            onPress={() => setActiveTab(tab)}
+            style={styles.navItem}
+          >
+            <Ionicons
+              name={activeTab === tab ? icon.replace("-outline", "") : icon}
+              size={27}
+              color={activeTab === tab ? "#8B5CF6" : "#555"}
+            />
+          </TouchableOpacity>
+        ))}
       </View>
     </SafeAreaView>
   );
@@ -241,7 +353,79 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#fff",
+  },
+  loading: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#fff",
+  },
+  loadingText: {
+    marginTop: 12,
+    color: "#777",
+  },
+  authContainer: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: 28,
+  },
+  authLogo: {
+    alignItems: "center",
+    marginBottom: 45,
+  },
+  logo: {
+    fontSize: 30,
+    fontWeight: "bold",
+    color: "#8B5CF6",
+  },
+  tagline: {
+    color: "#888",
+    marginTop: 5,
+  },
+  authTitle: {
+    fontSize: 25,
+    fontWeight: "bold",
+    color: "#222",
+    marginBottom: 8,
+  },
+  authSubtitle: {
+    color: "#777",
+    marginBottom: 25,
+  },
+  input: {
+    height: 52,
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 12,
+    paddingHorizontal: 15,
+    marginBottom: 15,
+    color: "#222",
+    backgroundColor: "#FAFAFA",
+  },
+  authButton: {
+    height: 52,
+    backgroundColor: "#8B5CF6",
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 8,
+  },
+  disabledButton: {
+    opacity: 0.6,
+  },
+  authButtonText: {
+    color: "#fff",
+    fontWeight: "bold",
+    fontSize: 17,
+  },
+  switchButton: {
+    alignItems: "center",
+    marginTop: 22,
+  },
+  switchText: {
+    color: "#8B5CF6",
+    fontWeight: "600",
   },
   header: {
     height: 58,
@@ -250,135 +434,101 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 16,
     borderBottomWidth: 0.5,
-    borderBottomColor: "#EEEEEE",
-  },
-  logo: {
-    fontSize: 27,
-    fontWeight: "bold",
-    color: "#8B5CF6",
+    borderBottomColor: "#eee",
   },
   headerIcons: {
     flexDirection: "row",
-    alignItems: "center",
     gap: 18,
   },
   stories: {
-    paddingVertical: 14,
+    paddingVertical: 15,
+    paddingLeft: 10,
     borderBottomWidth: 0.5,
-    borderBottomColor: "#EEEEEE",
+    borderBottomColor: "#eee",
   },
-  story: {
+  storyItem: {
     alignItems: "center",
-    marginHorizontal: 9,
+    marginHorizontal: 8,
+    width: 65,
   },
   storyCircle: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
     borderWidth: 3,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  storyInner: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "#F5F0FF",
+    borderColor: "#E9D5FF",
     alignItems: "center",
     justifyContent: "center",
   },
   storyName: {
-    fontSize: 12,
-    color: "#333",
+    fontSize: 11,
     marginTop: 5,
+    color: "#444",
   },
   post: {
-    marginBottom: 18,
+    marginBottom: 20,
   },
   postHeader: {
+    height: 52,
     flexDirection: "row",
     alignItems: "center",
-    padding: 12,
+    paddingHorizontal: 12,
+    gap: 10,
   },
-  avatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#F3E8FF",
+  smallAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#A78BFA",
     alignItems: "center",
     justifyContent: "center",
   },
-  postUser: {
+  postUsername: {
     flex: 1,
-    marginLeft: 10,
-  },
-  username: {
-    fontSize: 14,
-    fontWeight: "bold",
+    fontWeight: "600",
     color: "#222",
   },
-  location: {
-    fontSize: 11,
-    color: "#888",
-    marginTop: 2,
-  },
   postImage: {
-    height: 300,
-    backgroundColor: "#F5F0FF",
+    height: 280,
+    backgroundColor: "#F3EEFF",
     alignItems: "center",
     justifyContent: "center",
   },
-  secondPost: {
-    backgroundColor: "#FFF0F7",
-  },
-  imageText: {
-    color: "#777",
-    marginTop: 10,
-    fontSize: 13,
+  imagePlaceholder: {
+    color: "#9775D8",
+    marginTop: 8,
   },
   postActions: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    alignItems: "center",
     padding: 12,
+    gap: 16,
   },
-  leftActions: {
-    flexDirection: "row",
-    gap: 17,
-  },
-  caption: {
+  postCaption: {
     paddingHorizontal: 12,
-    fontSize: 13,
     color: "#333",
-    marginBottom: 8,
+    fontWeight: "500",
   },
-  bottomNav: {
-    height: 55,
-    borderTopWidth: 0.5,
-    borderTopColor: "#EEEEEE",
-    flexDirection: "row",
+  profile: {
     alignItems: "center",
-    justifyContent: "space-around",
-    backgroundColor: "#FFFFFF",
-  },
-  profileContainer: {
-    padding: 20,
-    alignItems: "center",
+    padding: 25,
   },
   profileAvatar: {
     width: 100,
     height: 100,
     borderRadius: 50,
-    backgroundColor: "#F3E8FF",
+    backgroundColor: "#A78BFA",
     alignItems: "center",
     justifyContent: "center",
+    marginTop: 25,
   },
   profileName: {
     fontSize: 22,
     fontWeight: "bold",
-    marginTop: 12,
+    marginTop: 15,
     color: "#222",
   },
-  profileBio: {
+  profileEmail: {
     color: "#777",
     marginTop: 5,
   },
@@ -386,13 +536,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-around",
     width: "100%",
-    marginTop: 25,
+    marginTop: 30,
+    marginBottom: 35,
   },
   stat: {
     alignItems: "center",
   },
   statNumber: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "bold",
     color: "#222",
   },
@@ -400,31 +551,21 @@ const styles = StyleSheet.create({
     color: "#777",
     marginTop: 4,
   },
-  editButton: {
+  logoutButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: "#8B5CF6",
-    padding: 12,
-    borderRadius: 10,
-    marginTop: 20,
+    paddingVertical: 13,
+    paddingHorizontal: 30,
+    borderRadius: 12,
+    gap: 8,
     width: "100%",
-    alignItems: "center",
   },
-  editButtonText: {
-    color: "white",
+  logoutText: {
+    color: "#fff",
     fontWeight: "bold",
-  },
-  profileDivider: {
-    height: 1,
-    backgroundColor: "#EEEEEE",
-    width: "100%",
-    marginTop: 25,
-  },
-  emptyPosts: {
-    alignItems: "center",
-    padding: 35,
-  },
-  emptyPostsText: {
-    color: "#777",
-    marginTop: 10,
+    fontSize: 16,
   },
   otherPage: {
     flex: 1,
@@ -435,5 +576,18 @@ const styles = StyleSheet.create({
     color: "#8B5CF6",
     fontSize: 18,
     marginTop: 10,
+  },
+  bottomNav: {
+    height: 58,
+    flexDirection: "row",
+    justifyContent: "space-around",
+    alignItems: "center",
+    borderTopWidth: 0.5,
+    borderTopColor: "#eee",
+    backgroundColor: "#fff",
+  },
+  navItem: {
+    flex: 1,
+    alignItems: "center",
   },
 });
