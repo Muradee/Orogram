@@ -11,16 +11,16 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { createClient } from "@supabase/supabase-js";
 
-// Supabase configuration
 const SUPABASE_URL = "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Asitti Publishable Key kee galchi.
+// Publishable Key kee isa duraanii asitti galchi.
 // Secret Key hin galchin.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
@@ -50,6 +50,12 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [activeTab, setActiveTab] = useState("home");
 
+  const [username, setUsername] = useState("");
+  const [bio, setBio] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error }) => {
       if (!error) setUser(data.session?.user ?? null);
@@ -64,6 +70,48 @@ export default function App() {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  // Load profile from Supabase
+  useEffect(() => {
+    if (!user) {
+      setProfileLoaded(false);
+      return;
+    }
+
+    let active = true;
+
+    const loadProfile = async () => {
+      setProfileLoaded(false);
+
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("username, bio, avatar_url")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (error) {
+        Alert.alert("Profile error", error.message);
+      } else if (data) {
+        setUsername(data.username || "");
+        setBio(data.bio || "");
+        setAvatarUrl(data.avatar_url || "");
+      } else {
+        setUsername(user.email?.split("@")[0] || "");
+        setBio("");
+        setAvatarUrl("");
+      }
+
+      setProfileLoaded(true);
+    };
+
+    loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const handleAuth = async () => {
     const cleanEmail = email.trim().toLowerCase();
@@ -84,7 +132,7 @@ export default function App() {
       if (isSignUp) {
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
-          password: password,
+          password,
         });
 
         if (error) throw error;
@@ -94,19 +142,18 @@ export default function App() {
           Alert.alert("Baga nagaan dhuftan!", "Account keessan uumameera.");
         } else {
           Alert.alert(
-            "Email keessan mirkaneessaa",
-            "Email keessan irratti ergaa mirkaneessaa ilaalaa. Erga mirkaneessitanii booda Login godhaa."
+            "Email mirkaneessaa",
+            "Email keessan baniitii linkii mirkaneessaa tuqaa. Sana booda Login godhaa."
           );
           setIsSignUp(false);
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
-          password: password,
+          password,
         });
 
         if (error) throw error;
-
         setUser(data.user);
         setPassword("");
       }
@@ -126,6 +173,66 @@ export default function App() {
       setUser(null);
       setActiveTab("home");
       setPassword("");
+    }
+  };
+
+  // Save profile in Supabase
+  const saveProfile = async () => {
+    const cleanUsername = username.trim();
+
+    if (!cleanUsername) {
+      Alert.alert("Username", "Username kee galchi.");
+      return;
+    }
+
+    if (!user) return;
+
+    setSavingProfile(true);
+
+    try {
+      const profileData = {
+        user_id: user.id,
+        username: cleanUsername,
+        bio: bio.trim(),
+        avatar_url: avatarUrl.trim(),
+      };
+
+      const { data: existing, error: findError } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (findError) throw findError;
+
+      let saveError;
+
+      if (existing) {
+        const result = await supabase
+          .from("profiles")
+          .update({
+            username: profileData.username,
+            bio: profileData.bio,
+            avatar_url: profileData.avatar_url,
+          })
+          .eq("user_id", user.id);
+
+        saveError = result.error;
+      } else {
+        const result = await supabase
+          .from("profiles")
+          .insert(profileData);
+
+        saveError = result.error;
+      }
+
+      if (saveError) throw saveError;
+
+      Alert.alert("Milkaa'e!", "Profile kee save ta'eera.");
+    } catch (error) {
+      Alert.alert("Profile error", error.message);
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -268,21 +375,15 @@ export default function App() {
 
               <View style={styles.postImage}>
                 <Ionicons name="image-outline" size={65} color="#B9A2F5" />
-                <Text style={styles.imagePlaceholder}>Your post appears here</Text>
+                <Text style={styles.imagePlaceholder}>
+                  Your post appears here
+                </Text>
               </View>
 
               <View style={styles.postActions}>
                 <Ionicons name="heart-outline" size={26} color="#222" />
-                <Ionicons
-                  name="chatbubble-outline"
-                  size={25}
-                  color="#222"
-                />
-                <Ionicons
-                  name="paper-plane-outline"
-                  size={25}
-                  color="#222"
-                />
+                <Ionicons name="chatbubble-outline" size={25} color="#222" />
+                <Ionicons name="paper-plane-outline" size={25} color="#222" />
                 <View style={{ flex: 1 }} />
                 <Ionicons name="bookmark-outline" size={25} color="#222" />
               </View>
@@ -293,9 +394,19 @@ export default function App() {
       ) : activeTab === "profile" ? (
         <ScrollView contentContainerStyle={styles.profile}>
           <View style={styles.profileAvatar}>
-            <Ionicons name="person" size={48} color="#fff" />
+            {avatarUrl ? (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatarImage}
+              />
+            ) : (
+              <Ionicons name="person" size={48} color="#fff" />
+            )}
           </View>
-          <Text style={styles.profileName}>My Profile</Text>
+
+          <Text style={styles.profileName}>
+            {username || "My Profile"}
+          </Text>
           <Text style={styles.profileEmail}>{user.email}</Text>
 
           <View style={styles.profileStats}>
@@ -312,6 +423,58 @@ export default function App() {
               <Text style={styles.statLabel}>Following</Text>
             </View>
           </View>
+
+          {!profileLoaded ? (
+            <ActivityIndicator color="#8B5CF6" />
+          ) : (
+            <View style={styles.profileForm}>
+              <Text style={styles.fieldLabel}>Username</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter username"
+                placeholderTextColor="#999"
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+              />
+
+              <Text style={styles.fieldLabel}>Bio</Text>
+              <TextInput
+                style={[styles.input, styles.bioInput]}
+                placeholder="Tell people about yourself..."
+                placeholderTextColor="#999"
+                value={bio}
+                onChangeText={setBio}
+                multiline
+                maxLength={150}
+              />
+
+              <Text style={styles.fieldLabel}>Profile photo URL (optional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Paste an image URL"
+                placeholderTextColor="#999"
+                value={avatarUrl}
+                onChangeText={setAvatarUrl}
+                autoCapitalize="none"
+              />
+
+              <TouchableOpacity
+                style={[
+                  styles.authButton,
+                  savingProfile && styles.disabledButton,
+                ]}
+                onPress={saveProfile}
+                disabled={savingProfile}
+              >
+                {savingProfile ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.authButtonText}>Save Profile</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
 
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
             <Ionicons name="log-out-outline" size={20} color="#fff" />
@@ -394,7 +557,7 @@ const styles = StyleSheet.create({
     marginBottom: 25,
   },
   input: {
-    height: 52,
+    minHeight: 52,
     borderWidth: 1,
     borderColor: "#ddd",
     borderRadius: 12,
@@ -403,13 +566,19 @@ const styles = StyleSheet.create({
     color: "#222",
     backgroundColor: "#FAFAFA",
   },
+  bioInput: {
+    minHeight: 90,
+    textAlignVertical: "top",
+    paddingTop: 14,
+  },
   authButton: {
-    height: 52,
+    minHeight: 52,
     backgroundColor: "#8B5CF6",
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     marginTop: 8,
+    padding: 12,
   },
   disabledButton: {
     opacity: 0.6,
@@ -521,6 +690,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginTop: 25,
+    overflow: "hidden",
+  },
+  avatarImage: {
+    width: "100%",
+    height: "100%",
   },
   profileName: {
     fontSize: 22,
@@ -537,7 +711,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-around",
     width: "100%",
     marginTop: 30,
-    marginBottom: 35,
+    marginBottom: 25,
   },
   stat: {
     alignItems: "center",
@@ -551,6 +725,15 @@ const styles = StyleSheet.create({
     color: "#777",
     marginTop: 4,
   },
+  profileForm: {
+    width: "100%",
+    marginTop: 10,
+  },
+  fieldLabel: {
+    color: "#333",
+    fontWeight: "600",
+    marginBottom: 7,
+  },
   logoutButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -561,6 +744,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 8,
     width: "100%",
+    marginTop: 25,
+    marginBottom: 20,
   },
   logoutText: {
     color: "#fff",
