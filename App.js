@@ -16,11 +16,12 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Publishable Key kee isa duraanii asitti galchi.
+// Publishable Key kee asitti galchi.
 // Secret Key hin galchin.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
@@ -54,6 +55,7 @@ export default function App() {
   const [bio, setBio] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Load profile from Supabase
+  // Load profile
   useEffect(() => {
     if (!user) {
       setProfileLoaded(false);
@@ -113,6 +115,71 @@ export default function App() {
     };
   }, [user]);
 
+  // Choose photo and upload to Supabase Storage
+  const chooseProfilePhoto = async () => {
+    if (!user) return;
+
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission",
+          "Suuraa galeriin filachuuf hayyama bilbila kee kenni."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      setUploadingPhoto(true);
+
+      const asset = result.assets[0];
+      const extension =
+        asset.fileName?.split(".").pop()?.toLowerCase() ||
+        asset.mimeType?.split("/")[1] ||
+        "jpg";
+
+      const filePath = `${user.id}/${Date.now()}.${extension}`;
+
+      const response = await fetch(asset.uri);
+      const fileData = await response.arrayBuffer();
+
+      const { error: uploadError } = await supabase.storage
+        .from("profile-photos")
+        .upload(filePath, fileData, {
+          contentType: asset.mimeType || "image/jpeg",
+          upsert: true,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage
+        .from("profile-photos")
+        .getPublicUrl(filePath);
+
+      setAvatarUrl(data.publicUrl);
+
+      Alert.alert(
+        "Milkaa'e!",
+        "Suuraan kee upload ta'eera. Amma Save Profile tuqi."
+      );
+    } catch (error) {
+      Alert.alert("Photo error", error.message);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  // Sign Up and Login
   const handleAuth = async () => {
     const cleanEmail = email.trim().toLowerCase();
 
@@ -122,7 +189,10 @@ export default function App() {
     }
 
     if (password.length < 6) {
-      Alert.alert("Password", "Password yoo xiqqaate qubee 6 qabaachuu qaba.");
+      Alert.alert(
+        "Password",
+        "Password yoo xiqqaate qubee 6 qabaachuu qaba."
+      );
       return;
     }
 
@@ -164,6 +234,7 @@ export default function App() {
     }
   };
 
+  // Logout
   const handleLogout = async () => {
     const { error } = await supabase.auth.signOut();
 
@@ -176,7 +247,7 @@ export default function App() {
     }
   };
 
-  // Save profile in Supabase
+  // Save profile
   const saveProfile = async () => {
     const cleanUsername = username.trim();
 
@@ -194,7 +265,7 @@ export default function App() {
         user_id: user.id,
         username: cleanUsername,
         bio: bio.trim(),
-        avatar_url: avatarUrl.trim(),
+        avatar_url: avatarUrl,
       };
 
       const { data: existing, error: findError } = await supabase
@@ -393,8 +464,14 @@ export default function App() {
         </ScrollView>
       ) : activeTab === "profile" ? (
         <ScrollView contentContainerStyle={styles.profile}>
-          <View style={styles.profileAvatar}>
-            {avatarUrl ? (
+          <TouchableOpacity
+            style={styles.profileAvatar}
+            onPress={chooseProfilePhoto}
+            disabled={uploadingPhoto}
+          >
+            {uploadingPhoto ? (
+              <ActivityIndicator color="#fff" size="large" />
+            ) : avatarUrl ? (
               <Image
                 source={{ uri: avatarUrl }}
                 style={styles.avatarImage}
@@ -402,7 +479,18 @@ export default function App() {
             ) : (
               <Ionicons name="person" size={48} color="#fff" />
             )}
-          </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.choosePhotoButton}
+            onPress={chooseProfilePhoto}
+            disabled={uploadingPhoto}
+          >
+            <Ionicons name="camera-outline" size={19} color="#8B5CF6" />
+            <Text style={styles.choosePhotoText}>
+              {uploadingPhoto ? "Uploading..." : "Choose Profile Photo"}
+            </Text>
+          </TouchableOpacity>
 
           <Text style={styles.profileName}>
             {username || "My Profile"}
@@ -449,23 +537,13 @@ export default function App() {
                 maxLength={150}
               />
 
-              <Text style={styles.fieldLabel}>Profile photo URL (optional)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Paste an image URL"
-                placeholderTextColor="#999"
-                value={avatarUrl}
-                onChangeText={setAvatarUrl}
-                autoCapitalize="none"
-              />
-
               <TouchableOpacity
                 style={[
                   styles.authButton,
-                  savingProfile && styles.disabledButton,
+                  (savingProfile || uploadingPhoto) && styles.disabledButton,
                 ]}
                 onPress={saveProfile}
-                disabled={savingProfile}
+                disabled={savingProfile || uploadingPhoto}
               >
                 {savingProfile ? (
                   <ActivityIndicator color="#fff" />
@@ -683,9 +761,9 @@ const styles = StyleSheet.create({
     padding: 25,
   },
   profileAvatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
+    width: 110,
+    height: 110,
+    borderRadius: 55,
     backgroundColor: "#A78BFA",
     alignItems: "center",
     justifyContent: "center",
@@ -696,10 +774,21 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
+  choosePhotoButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 12,
+    padding: 10,
+  },
+  choosePhotoText: {
+    color: "#8B5CF6",
+    fontWeight: "600",
+  },
   profileName: {
     fontSize: 22,
     fontWeight: "bold",
-    marginTop: 15,
+    marginTop: 8,
     color: "#222",
   },
   profileEmail: {
