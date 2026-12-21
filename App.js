@@ -23,8 +23,8 @@ import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Publishable key kee isa duraanii asitti kaa'i.
-// Secret key hin fayyadamin.
+// Replace this placeholder with your existing Supabase Publishable Key.
+// Never use your Supabase Secret Key here.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -70,9 +70,12 @@ export default function App() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
+  // Check the current authentication session
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error }) => {
-      if (!error) setUser(data.session?.user ?? null);
+      if (!error) {
+        setUser(data.session?.user ?? null);
+      }
       setLoading(false);
     });
 
@@ -85,7 +88,7 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Load profile
+  // Load the current user's profile
   useEffect(() => {
     if (!user) {
       setProfileLoaded(false);
@@ -106,7 +109,7 @@ export default function App() {
       if (!active) return;
 
       if (error) {
-        Alert.alert("Profile error", error.message);
+        Alert.alert("Profile Error", error.message);
       } else if (data) {
         setUsername(data.username || "");
         setBio(data.bio || "");
@@ -127,7 +130,7 @@ export default function App() {
     };
   }, [user]);
 
-  // Choose profile photo
+  // Choose and upload a profile photo
   const chooseProfilePhoto = async () => {
     if (!user) return;
 
@@ -136,7 +139,10 @@ export default function App() {
         await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert("Permission", "Hayyama gallery bilbilaa.");
+        Alert.alert(
+          "Permission Required",
+          "Please allow Orogram to access your photo gallery."
+        );
         return;
       }
 
@@ -177,27 +183,30 @@ export default function App() {
       setAvatarUrl(data.publicUrl);
 
       Alert.alert(
-        "Milkaa'e!",
-        "Suuraan upload ta'eera. Save Profile tuqi."
+        "Success",
+        "Your photo has been uploaded. Tap Save Profile to save your changes."
       );
     } catch (error) {
-      Alert.alert("Photo error", error.message);
+      Alert.alert("Photo Error", error.message);
     } finally {
       setUploadingPhoto(false);
     }
   };
 
-  // Login and signup
+  // Sign up or log in
   const handleAuth = async () => {
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail || !password) {
-      Alert.alert("Odeeffannoo", "Email fi password guuti.");
+      Alert.alert("Missing Information", "Please enter your email and password.");
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert("Password", "Password qubee 6 yoo xiqqaate qabaachuu qaba.");
+      Alert.alert(
+        "Invalid Password",
+        "Your password must contain at least 6 characters."
+      );
       return;
     }
 
@@ -214,11 +223,11 @@ export default function App() {
 
         if (data.session) {
           setUser(data.session.user);
-          Alert.alert("Milkaa'e!", "Account kee uumameera.");
+          Alert.alert("Success", "Your account has been created.");
         } else {
           Alert.alert(
-            "Email mirkaneessi",
-            "Email kee baniitii linkii mirkaneessaa tuqi. Sana booda Login godhi."
+            "Verify Your Email",
+            "Please check your email and tap the verification link. Then log in."
           );
           setIsSignUp(false);
         }
@@ -229,36 +238,38 @@ export default function App() {
         });
 
         if (error) throw error;
+
         setUser(data.user);
         setPassword("");
       }
     } catch (error) {
-      Alert.alert("Dogoggora", error.message);
+      Alert.alert("Authentication Error", error.message);
     } finally {
       setBusy(false);
     }
   };
 
-  // Logout
+  // Log out
   const handleLogout = async () => {
     const { error } = await supabase.auth.signOut();
 
     if (error) {
-      Alert.alert("Dogoggora", error.message);
+      Alert.alert("Logout Error", error.message);
     } else {
       setUser(null);
       setActiveTab("home");
       setSelectedChat(null);
+      setMessages([]);
       setPassword("");
     }
   };
 
-  // Save profile
+  // Save profile information
   const saveProfile = async () => {
     const cleanUsername = username.trim();
 
     if (!cleanUsername) {
-      Alert.alert("Username", "Username kee galchi.");
+      Alert.alert("Username Required", "Please enter a username.");
       return;
     }
 
@@ -305,22 +316,27 @@ export default function App() {
 
       if (saveError) throw saveError;
 
-      Alert.alert("Milkaa'e!", "Profile kee save ta'eera.");
+      Alert.alert("Success", "Your profile has been saved.");
     } catch (error) {
-      Alert.alert("Profile error", error.message);
+      Alert.alert("Profile Error", error.message);
     } finally {
       setSavingProfile(false);
     }
   };
 
-  // Search people by username
+  // Search for people by username
   const searchPeople = async () => {
     const term = searchText.trim();
 
     if (term.length < 2) {
-      Alert.alert("Search", "Username qubee lamaa ol galchi.");
+      Alert.alert(
+        "Search",
+        "Please enter at least 2 characters to search."
+      );
       return;
     }
+
+    if (!user) return;
 
     setSearching(true);
     setSearchResults([]);
@@ -338,36 +354,46 @@ export default function App() {
       setSearchResults(data || []);
 
       if (!data?.length) {
-        Alert.alert("Hin argamne", "Nama username kana qabu hin arganne.");
+        Alert.alert("No Results", "No users found with that username.");
       }
     } catch (error) {
-      Alert.alert("Search error", error.message);
+      Alert.alert("Search Error", error.message);
     } finally {
       setSearching(false);
     }
   };
 
-  // Load messages for selected person
+  // Load messages for the selected conversation
   const loadMessages = async (showLoading = false) => {
     if (!user || !selectedChat) return;
 
-    if (showLoading) setLoadingMessages(true);
+    if (showLoading) {
+      setLoadingMessages(true);
+    }
 
     try {
+      // First retrieve messages involving the logged-in user.
       const { data, error } = await supabase
         .from("messages")
         .select("*")
-        .or(
-          `and(sender_id.eq.${user.id},receiver_id.eq.${selectedChat.user_id}),and(sender_id.eq.${selectedChat.user_id},receiver_id.eq.${user.id})`
-        )
+        .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
         .order("created_at", { ascending: true });
 
       if (error) throw error;
 
-      setMessages(data || []);
+      // Then keep only messages exchanged with the selected person.
+      const conversation = (data || []).filter(
+        (message) =>
+          (message.sender_id === user.id &&
+            message.receiver_id === selectedChat.user_id) ||
+          (message.sender_id === selectedChat.user_id &&
+            message.receiver_id === user.id)
+      );
 
-      // Mark received messages as read
-      const unreadIds = (data || [])
+      setMessages(conversation);
+
+      // Mark received messages as read.
+      const unreadIds = conversation
         .filter(
           (message) =>
             message.receiver_id === user.id &&
@@ -376,22 +402,32 @@ export default function App() {
         .map((message) => message.id);
 
       if (unreadIds.length > 0) {
-        await supabase
+        const { error: updateError } = await supabase
           .from("messages")
           .update({
             is_read: true,
             read_at: new Date().toISOString(),
           })
           .in("id", unreadIds);
+
+        if (updateError) {
+          console.log("Read status error:", updateError.message);
+        }
       }
     } catch (error) {
       console.log("Message loading error:", error.message);
+
+      if (showLoading) {
+        Alert.alert("Message Error", error.message);
+      }
     } finally {
-      if (showLoading) setLoadingMessages(false);
+      if (showLoading) {
+        setLoadingMessages(false);
+      }
     }
   };
 
-  // Open chat
+  // Open a conversation
   const openChat = (person) => {
     setSelectedChat(person);
     setMessages([]);
@@ -399,7 +435,7 @@ export default function App() {
     setActiveTab("messages");
   };
 
-  // Refresh messages when chat opens; poll every 4 seconds
+  // Refresh messages when a conversation opens
   useEffect(() => {
     if (!selectedChat || !user) return;
 
@@ -412,7 +448,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [selectedChat?.user_id, user?.id]);
 
-  // Send text message
+  // Send a text message
   const sendMessage = async () => {
     const cleanMessage = messageText.trim();
 
@@ -433,25 +469,28 @@ export default function App() {
       setMessageText("");
       await loadMessages(false);
     } catch (error) {
-      Alert.alert("Ergaa hin ergamne", error.message);
+      Alert.alert("Message Not Sent", error.message);
     } finally {
       setSendingMessage(false);
     }
   };
 
+  // Initial loading screen
   if (loading) {
     return (
       <SafeAreaView style={styles.loading}>
         <ActivityIndicator size="large" color="#8B5CF6" />
-        <Text style={styles.loadingText}>Orogram banamaa jira...</Text>
+        <Text style={styles.loadingText}>Loading Orogram...</Text>
       </SafeAreaView>
     );
   }
 
+  // Login and sign-up screen
   if (!user) {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar style="dark" />
+
         <ScrollView contentContainerStyle={styles.authContainer}>
           <View style={styles.authLogo}>
             <Ionicons name="planet" size={48} color="#8B5CF6" />
@@ -465,8 +504,8 @@ export default function App() {
 
           <Text style={styles.authSubtitle}>
             {isSignUp
-              ? "Orogram irratti account haaraa bani."
-              : "Orogram account keetti seeni."}
+              ? "Create your new Orogram account."
+              : "Log in to your Orogram account."}
           </Text>
 
           <TextInput
@@ -497,7 +536,7 @@ export default function App() {
               <ActivityIndicator color="#fff" />
             ) : (
               <Text style={styles.authButtonText}>
-                {isSignUp ? "Sign Up" : "Login"}
+                {isSignUp ? "Sign Up" : "Log In"}
               </Text>
             )}
           </TouchableOpacity>
@@ -508,7 +547,7 @@ export default function App() {
           >
             <Text style={styles.switchText}>
               {isSignUp
-                ? "Already have an account? Login"
+                ? "Already have an account? Log In"
                 : "Don't have an account? Sign Up"}
             </Text>
           </TouchableOpacity>
@@ -517,6 +556,7 @@ export default function App() {
     );
   }
 
+  // Main application
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
@@ -545,7 +585,7 @@ export default function App() {
         </View>
       </View>
 
-      {/* Home */}
+      {/* Home screen */}
       {activeTab === "home" ? (
         <ScrollView>
           <ScrollView
@@ -567,6 +607,7 @@ export default function App() {
                     color="#fff"
                   />
                 </View>
+
                 <Text style={styles.storyName}>{story.name}</Text>
               </TouchableOpacity>
             ))}
@@ -578,9 +619,11 @@ export default function App() {
                 <View style={styles.smallAvatar}>
                   <Ionicons name="person" size={20} color="#fff" />
                 </View>
+
                 <Text style={styles.postUsername}>
                   {post === 1 ? "Orogram User" : `User ${post}`}
                 </Text>
+
                 <Ionicons
                   name="ellipsis-horizontal"
                   size={22}
@@ -591,7 +634,7 @@ export default function App() {
               <View style={styles.postImage}>
                 <Ionicons name="image-outline" size={65} color="#B9A2F5" />
                 <Text style={styles.imagePlaceholder}>
-                  Your post appears here
+                  Your post will appear here
                 </Text>
               </View>
 
@@ -607,10 +650,8 @@ export default function App() {
             </View>
           ))}
         </ScrollView>
-
       ) : activeTab === "messages" ? (
-
-        /* Chat screen */
+        // Chat screen
         selectedChat ? (
           <KeyboardAvoidingView
             style={styles.chatContainer}
@@ -656,7 +697,7 @@ export default function App() {
                 <ActivityIndicator color="#8B5CF6" />
               ) : messages.length === 0 ? (
                 <Text style={styles.emptyMessages}>
-                  Ergaa jalqabaa ergi!
+                  Start the conversation!
                 </Text>
               ) : (
                 messages.map((message) => {
@@ -720,7 +761,7 @@ export default function App() {
             <View style={styles.messageInputRow}>
               <TextInput
                 style={styles.messageInput}
-                placeholder="Ergaa barreessi..."
+                placeholder="Write a message..."
                 placeholderTextColor="#999"
                 value={messageText}
                 onChangeText={setMessageText}
@@ -741,12 +782,12 @@ export default function App() {
             </View>
           </KeyboardAvoidingView>
         ) : (
-
-          /* Search people screen */
+          // Search people screen
           <View style={styles.searchPage}>
             <Text style={styles.pageTitle}>Messages</Text>
+
             <Text style={styles.searchSubtitle}>
-              Username nama barbaadde galchi.
+              Search for people by username.
             </Text>
 
             <View style={styles.searchRow}>
@@ -795,6 +836,7 @@ export default function App() {
                     <Text style={styles.personUsername}>
                       {person.username}
                     </Text>
+
                     <Text style={styles.personBio} numberOfLines={1}>
                       {person.bio || "Orogram user"}
                     </Text>
@@ -810,10 +852,8 @@ export default function App() {
             </ScrollView>
           </View>
         )
-
       ) : activeTab === "profile" ? (
-
-        /* Profile */
+        // Profile screen
         <ScrollView contentContainerStyle={styles.profile}>
           <TouchableOpacity
             style={styles.profileAvatar}
@@ -846,6 +886,7 @@ export default function App() {
           <Text style={styles.profileName}>
             {username || "My Profile"}
           </Text>
+
           <Text style={styles.profileEmail}>{user.email}</Text>
 
           <View style={styles.profileStats}>
@@ -853,10 +894,12 @@ export default function App() {
               <Text style={styles.statNumber}>0</Text>
               <Text style={styles.statLabel}>Posts</Text>
             </View>
+
             <View style={styles.stat}>
               <Text style={styles.statNumber}>0</Text>
               <Text style={styles.statLabel}>Followers</Text>
             </View>
+
             <View style={styles.stat}>
               <Text style={styles.statNumber}>0</Text>
               <Text style={styles.statLabel}>Following</Text>
@@ -868,6 +911,7 @@ export default function App() {
           ) : (
             <View style={styles.profileForm}>
               <Text style={styles.fieldLabel}>Username</Text>
+
               <TextInput
                 style={styles.input}
                 placeholder="Enter username"
@@ -877,6 +921,7 @@ export default function App() {
               />
 
               <Text style={styles.fieldLabel}>Bio</Text>
+
               <TextInput
                 style={[styles.input, styles.bioInput]}
                 placeholder="Tell people about yourself..."
@@ -905,11 +950,11 @@ export default function App() {
             onPress={handleLogout}
           >
             <Ionicons name="log-out-outline" size={20} color="#fff" />
-            <Text style={styles.logoutText}>Logout</Text>
+            <Text style={styles.logoutText}>Log Out</Text>
           </TouchableOpacity>
         </ScrollView>
-
       ) : (
+        // Other sections
         <View style={styles.otherPage}>
           <Ionicons name="construct-outline" size={55} color="#8B5CF6" />
           <Text style={styles.otherPageText}>Coming Soon</Text>
