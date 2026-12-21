@@ -12,6 +12,8 @@ import {
   Alert,
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
@@ -21,8 +23,8 @@ import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Publishable Key kee asitti galchi.
-// Secret Key hin galchin.
+// Publishable key kee isa duraanii asitti kaa'i.
+// Secret key hin fayyadamin.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -57,6 +59,16 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [profileLoaded, setProfileLoaded] = useState(false);
+
+  // Chat states
+  const [searchText, setSearchText] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [selectedChat, setSelectedChat] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [messageText, setMessageText] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data, error }) => {
@@ -115,7 +127,7 @@ export default function App() {
     };
   }, [user]);
 
-  // Choose photo and upload to Supabase Storage
+  // Choose profile photo
   const chooseProfilePhoto = async () => {
     if (!user) return;
 
@@ -124,10 +136,7 @@ export default function App() {
         await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert(
-          "Permission",
-          "Suuraa galeriin filachuuf hayyama bilbila kee kenni."
-        );
+        Alert.alert("Permission", "Hayyama gallery bilbilaa.");
         return;
       }
 
@@ -149,18 +158,17 @@ export default function App() {
         "jpg";
 
       const filePath = `${user.id}/${Date.now()}.${extension}`;
-
       const response = await fetch(asset.uri);
       const fileData = await response.arrayBuffer();
 
-      const { error: uploadError } = await supabase.storage
+      const { error } = await supabase.storage
         .from("profile-photos")
         .upload(filePath, fileData, {
           contentType: asset.mimeType || "image/jpeg",
           upsert: true,
         });
 
-      if (uploadError) throw uploadError;
+      if (error) throw error;
 
       const { data } = supabase.storage
         .from("profile-photos")
@@ -170,7 +178,7 @@ export default function App() {
 
       Alert.alert(
         "Milkaa'e!",
-        "Suuraan kee upload ta'eera. Amma Save Profile tuqi."
+        "Suuraan upload ta'eera. Save Profile tuqi."
       );
     } catch (error) {
       Alert.alert("Photo error", error.message);
@@ -179,7 +187,7 @@ export default function App() {
     }
   };
 
-  // Sign Up and Login
+  // Login and signup
   const handleAuth = async () => {
     const cleanEmail = email.trim().toLowerCase();
 
@@ -189,10 +197,7 @@ export default function App() {
     }
 
     if (password.length < 6) {
-      Alert.alert(
-        "Password",
-        "Password yoo xiqqaate qubee 6 qabaachuu qaba."
-      );
+      Alert.alert("Password", "Password qubee 6 yoo xiqqaate qabaachuu qaba.");
       return;
     }
 
@@ -209,11 +214,11 @@ export default function App() {
 
         if (data.session) {
           setUser(data.session.user);
-          Alert.alert("Baga nagaan dhuftan!", "Account keessan uumameera.");
+          Alert.alert("Milkaa'e!", "Account kee uumameera.");
         } else {
           Alert.alert(
-            "Email mirkaneessaa",
-            "Email keessan baniitii linkii mirkaneessaa tuqaa. Sana booda Login godhaa."
+            "Email mirkaneessi",
+            "Email kee baniitii linkii mirkaneessaa tuqi. Sana booda Login godhi."
           );
           setIsSignUp(false);
         }
@@ -243,6 +248,7 @@ export default function App() {
     } else {
       setUser(null);
       setActiveTab("home");
+      setSelectedChat(null);
       setPassword("");
     }
   };
@@ -307,6 +313,132 @@ export default function App() {
     }
   };
 
+  // Search people by username
+  const searchPeople = async () => {
+    const term = searchText.trim();
+
+    if (term.length < 2) {
+      Alert.alert("Search", "Username qubee lamaa ol galchi.");
+      return;
+    }
+
+    setSearching(true);
+    setSearchResults([]);
+
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("user_id, username, avatar_url, bio")
+        .ilike("username", `%${term}%`)
+        .neq("user_id", user.id)
+        .limit(20);
+
+      if (error) throw error;
+
+      setSearchResults(data || []);
+
+      if (!data?.length) {
+        Alert.alert("Hin argamne", "Nama username kana qabu hin arganne.");
+      }
+    } catch (error) {
+      Alert.alert("Search error", error.message);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  // Load messages for selected person
+  const loadMessages = async (showLoading = false) => {
+    if (!user || !selectedChat) return;
+
+    if (showLoading) setLoadingMessages(true);
+
+    try {
+      const { data, error } = await supabase
+        .from("messages")
+        .select("*")
+        .or(
+          `and(sender_id.eq.${user.id},receiver_id.eq.${selectedChat.user_id}),and(sender_id.eq.${selectedChat.user_id},receiver_id.eq.${user.id})`
+        )
+        .order("created_at", { ascending: true });
+
+      if (error) throw error;
+
+      setMessages(data || []);
+
+      // Mark received messages as read
+      const unreadIds = (data || [])
+        .filter(
+          (message) =>
+            message.receiver_id === user.id &&
+            message.is_read !== true
+        )
+        .map((message) => message.id);
+
+      if (unreadIds.length > 0) {
+        await supabase
+          .from("messages")
+          .update({
+            is_read: true,
+            read_at: new Date().toISOString(),
+          })
+          .in("id", unreadIds);
+      }
+    } catch (error) {
+      console.log("Message loading error:", error.message);
+    } finally {
+      if (showLoading) setLoadingMessages(false);
+    }
+  };
+
+  // Open chat
+  const openChat = (person) => {
+    setSelectedChat(person);
+    setMessages([]);
+    setMessageText("");
+    setActiveTab("messages");
+  };
+
+  // Refresh messages when chat opens; poll every 4 seconds
+  useEffect(() => {
+    if (!selectedChat || !user) return;
+
+    loadMessages(true);
+
+    const timer = setInterval(() => {
+      loadMessages(false);
+    }, 4000);
+
+    return () => clearInterval(timer);
+  }, [selectedChat?.user_id, user?.id]);
+
+  // Send text message
+  const sendMessage = async () => {
+    const cleanMessage = messageText.trim();
+
+    if (!cleanMessage || !selectedChat || !user) return;
+
+    setSendingMessage(true);
+
+    try {
+      const { error } = await supabase.from("messages").insert({
+        sender_id: user.id,
+        receiver_id: selectedChat.user_id,
+        content: cleanMessage,
+        is_read: false,
+      });
+
+      if (error) throw error;
+
+      setMessageText("");
+      await loadMessages(false);
+    } catch (error) {
+      Alert.alert("Ergaa hin ergamne", error.message);
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.loading}>
@@ -330,6 +462,7 @@ export default function App() {
           <Text style={styles.authTitle}>
             {isSignUp ? "Create Account" : "Welcome Back"}
           </Text>
+
           <Text style={styles.authSubtitle}>
             {isSignUp
               ? "Orogram irratti account haaraa bani."
@@ -344,7 +477,6 @@ export default function App() {
             onChangeText={setEmail}
             keyboardType="email-address"
             autoCapitalize="none"
-            autoCorrect={false}
           />
 
           <TextInput
@@ -354,11 +486,10 @@ export default function App() {
             value={password}
             onChangeText={setPassword}
             secureTextEntry
-            autoCapitalize="none"
           />
 
           <TouchableOpacity
-            style={[styles.authButton, busy && styles.disabledButton]}
+            style={styles.authButton}
             onPress={handleAuth}
             disabled={busy}
           >
@@ -374,7 +505,6 @@ export default function App() {
           <TouchableOpacity
             style={styles.switchButton}
             onPress={() => setIsSignUp(!isSignUp)}
-            disabled={busy}
           >
             <Text style={styles.switchText}>
               {isSignUp
@@ -391,21 +521,31 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
 
+      {/* Header */}
       <View style={styles.header}>
         <Text style={styles.logo}>Orogram</Text>
+
         <View style={styles.headerIcons}>
           <TouchableOpacity onPress={() => setActiveTab("create")}>
             <Ionicons name="add-circle-outline" size={27} color="#222" />
           </TouchableOpacity>
+
           <TouchableOpacity onPress={() => setActiveTab("notifications")}>
             <Ionicons name="heart-outline" size={27} color="#222" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveTab("messages")}>
+
+          <TouchableOpacity
+            onPress={() => {
+              setSelectedChat(null);
+              setActiveTab("messages");
+            }}
+          >
             <Ionicons name="paper-plane-outline" size={27} color="#222" />
           </TouchableOpacity>
         </View>
       </View>
 
+      {/* Home */}
       {activeTab === "home" ? (
         <ScrollView>
           <ScrollView
@@ -441,7 +581,11 @@ export default function App() {
                 <Text style={styles.postUsername}>
                   {post === 1 ? "Orogram User" : `User ${post}`}
                 </Text>
-                <Ionicons name="ellipsis-horizontal" size={22} color="#333" />
+                <Ionicons
+                  name="ellipsis-horizontal"
+                  size={22}
+                  color="#333"
+                />
               </View>
 
               <View style={styles.postImage}>
@@ -458,11 +602,218 @@ export default function App() {
                 <View style={{ flex: 1 }} />
                 <Ionicons name="bookmark-outline" size={25} color="#222" />
               </View>
+
               <Text style={styles.postCaption}>Welcome to Orogram!</Text>
             </View>
           ))}
         </ScrollView>
+
+      ) : activeTab === "messages" ? (
+
+        /* Chat screen */
+        selectedChat ? (
+          <KeyboardAvoidingView
+            style={styles.chatContainer}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            keyboardVerticalOffset={85}
+          >
+            <View style={styles.chatHeader}>
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedChat(null);
+                  setMessages([]);
+                }}
+              >
+                <Ionicons name="arrow-back" size={26} color="#222" />
+              </TouchableOpacity>
+
+              {selectedChat.avatar_url ? (
+                <Image
+                  source={{ uri: selectedChat.avatar_url }}
+                  style={styles.chatAvatar}
+                />
+              ) : (
+                <View style={styles.chatAvatarPlaceholder}>
+                  <Ionicons name="person" size={22} color="#fff" />
+                </View>
+              )}
+
+              <Text style={styles.chatUsername}>
+                {selectedChat.username}
+              </Text>
+            </View>
+
+            <ScrollView
+              style={styles.messageList}
+              contentContainerStyle={{ paddingVertical: 15 }}
+              ref={(ref) => {
+                if (ref && messages.length) {
+                  ref.scrollToEnd({ animated: true });
+                }
+              }}
+            >
+              {loadingMessages ? (
+                <ActivityIndicator color="#8B5CF6" />
+              ) : messages.length === 0 ? (
+                <Text style={styles.emptyMessages}>
+                  Ergaa jalqabaa ergi!
+                </Text>
+              ) : (
+                messages.map((message) => {
+                  const mine = message.sender_id === user.id;
+
+                  return (
+                    <View
+                      key={message.id}
+                      style={[
+                        styles.messageRow,
+                        mine ? styles.myMessageRow : styles.theirMessageRow,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.messageBubble,
+                          mine ? styles.myBubble : styles.theirBubble,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.messageContent,
+                            mine && styles.myMessageContent,
+                          ]}
+                        >
+                          {message.content || ""}
+                        </Text>
+
+                        <View style={styles.messageFooter}>
+                          <Text
+                            style={[
+                              styles.messageTime,
+                              mine && styles.myMessageTime,
+                            ]}
+                          >
+                            {new Date(message.created_at).toLocaleTimeString(
+                              [],
+                              { hour: "2-digit", minute: "2-digit" }
+                            )}
+                          </Text>
+
+                          {mine && (
+                            <Ionicons
+                              name={
+                                message.is_read
+                                  ? "checkmark-done"
+                                  : "checkmark"
+                              }
+                              size={15}
+                              color={message.is_read ? "#D9C7FF" : "#fff"}
+                            />
+                          )}
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            <View style={styles.messageInputRow}>
+              <TextInput
+                style={styles.messageInput}
+                placeholder="Ergaa barreessi..."
+                placeholderTextColor="#999"
+                value={messageText}
+                onChangeText={setMessageText}
+                multiline
+              />
+
+              <TouchableOpacity
+                style={styles.sendButton}
+                onPress={sendMessage}
+                disabled={sendingMessage || !messageText.trim()}
+              >
+                {sendingMessage ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Ionicons name="send" size={21} color="#fff" />
+                )}
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
+        ) : (
+
+          /* Search people screen */
+          <View style={styles.searchPage}>
+            <Text style={styles.pageTitle}>Messages</Text>
+            <Text style={styles.searchSubtitle}>
+              Username nama barbaadde galchi.
+            </Text>
+
+            <View style={styles.searchRow}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search username..."
+                placeholderTextColor="#999"
+                value={searchText}
+                onChangeText={setSearchText}
+                autoCapitalize="none"
+                onSubmitEditing={searchPeople}
+              />
+
+              <TouchableOpacity
+                style={styles.searchButton}
+                onPress={searchPeople}
+                disabled={searching}
+              >
+                {searching ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Ionicons name="search" size={22} color="#fff" />
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.peopleList}>
+              {searchResults.map((person) => (
+                <TouchableOpacity
+                  key={person.user_id}
+                  style={styles.personRow}
+                  onPress={() => openChat(person)}
+                >
+                  {person.avatar_url ? (
+                    <Image
+                      source={{ uri: person.avatar_url }}
+                      style={styles.personAvatar}
+                    />
+                  ) : (
+                    <View style={styles.personAvatarPlaceholder}>
+                      <Ionicons name="person" size={24} color="#fff" />
+                    </View>
+                  )}
+
+                  <View style={styles.personInfo}>
+                    <Text style={styles.personUsername}>
+                      {person.username}
+                    </Text>
+                    <Text style={styles.personBio} numberOfLines={1}>
+                      {person.bio || "Orogram user"}
+                    </Text>
+                  </View>
+
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={23}
+                    color="#8B5CF6"
+                  />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )
+
       ) : activeTab === "profile" ? (
+
+        /* Profile */
         <ScrollView contentContainerStyle={styles.profile}>
           <TouchableOpacity
             style={styles.profileAvatar}
@@ -520,7 +871,6 @@ export default function App() {
               <TextInput
                 style={styles.input}
                 placeholder="Enter username"
-                placeholderTextColor="#999"
                 value={username}
                 onChangeText={setUsername}
                 autoCapitalize="none"
@@ -530,7 +880,6 @@ export default function App() {
               <TextInput
                 style={[styles.input, styles.bioInput]}
                 placeholder="Tell people about yourself..."
-                placeholderTextColor="#999"
                 value={bio}
                 onChangeText={setBio}
                 multiline
@@ -538,10 +887,7 @@ export default function App() {
               />
 
               <TouchableOpacity
-                style={[
-                  styles.authButton,
-                  (savingProfile || uploadingPhoto) && styles.disabledButton,
-                ]}
+                style={styles.authButton}
                 onPress={saveProfile}
                 disabled={savingProfile || uploadingPhoto}
               >
@@ -554,11 +900,15 @@ export default function App() {
             </View>
           )}
 
-          <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+          <TouchableOpacity
+            style={styles.logoutButton}
+            onPress={handleLogout}
+          >
             <Ionicons name="log-out-outline" size={20} color="#fff" />
             <Text style={styles.logoutText}>Logout</Text>
           </TouchableOpacity>
         </ScrollView>
+
       ) : (
         <View style={styles.otherPage}>
           <Ionicons name="construct-outline" size={55} color="#8B5CF6" />
@@ -566,27 +916,34 @@ export default function App() {
         </View>
       )}
 
-      <View style={styles.bottomNav}>
-        {[
-          ["home", "home-outline"],
-          ["search", "search-outline"],
-          ["create", "add-circle-outline"],
-          ["reels", "videocam-outline"],
-          ["profile", "person-circle-outline"],
-        ].map(([tab, icon]) => (
-          <TouchableOpacity
-            key={tab}
-            onPress={() => setActiveTab(tab)}
-            style={styles.navItem}
-          >
-            <Ionicons
-              name={activeTab === tab ? icon.replace("-outline", "") : icon}
-              size={27}
-              color={activeTab === tab ? "#8B5CF6" : "#555"}
-            />
-          </TouchableOpacity>
-        ))}
-      </View>
+      {/* Bottom navigation */}
+      {!selectedChat && (
+        <View style={styles.bottomNav}>
+          {[
+            ["home", "home-outline"],
+            ["search", "search-outline"],
+            ["create", "add-circle-outline"],
+            ["messages", "chatbubbles-outline"],
+            ["profile", "person-circle-outline"],
+          ].map(([tab, icon]) => (
+            <TouchableOpacity
+              key={tab}
+              onPress={() => setActiveTab(tab)}
+              style={styles.navItem}
+            >
+              <Ionicons
+                name={
+                  activeTab === tab
+                    ? icon.replace("-outline", "")
+                    : icon
+                }
+                size={27}
+                color={activeTab === tab ? "#8B5CF6" : "#555"}
+              />
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -657,9 +1014,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: 8,
     padding: 12,
-  },
-  disabledButton: {
-    opacity: 0.6,
   },
   authButtonText: {
     color: "#fff",
@@ -863,5 +1217,194 @@ const styles = StyleSheet.create({
   navItem: {
     flex: 1,
     alignItems: "center",
+  },
+
+  // Chat styles
+  chatContainer: {
+    flex: 1,
+    backgroundColor: "#fff",
+  },
+  chatHeader: {
+    height: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    gap: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: "#eee",
+  },
+  chatAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+  },
+  chatAvatarPlaceholder: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#A78BFA",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatUsername: {
+    fontSize: 17,
+    fontWeight: "bold",
+    color: "#222",
+  },
+  messageList: {
+    flex: 1,
+    paddingHorizontal: 12,
+  },
+  emptyMessages: {
+    textAlign: "center",
+    color: "#888",
+    marginTop: 30,
+  },
+  messageRow: {
+    width: "100%",
+    marginVertical: 5,
+    flexDirection: "row",
+  },
+  myMessageRow: {
+    justifyContent: "flex-end",
+  },
+  theirMessageRow: {
+    justifyContent: "flex-start",
+  },
+  messageBubble: {
+    maxWidth: "82%",
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 16,
+  },
+  myBubble: {
+    backgroundColor: "#8B5CF6",
+    borderBottomRightRadius: 4,
+  },
+  theirBubble: {
+    backgroundColor: "#F0EDF5",
+    borderBottomLeftRadius: 4,
+  },
+  messageContent: {
+    fontSize: 15,
+    color: "#222",
+  },
+  myMessageContent: {
+    color: "#fff",
+  },
+  messageFooter: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 4,
+  },
+  messageTime: {
+    fontSize: 10,
+    color: "#888",
+  },
+  myMessageTime: {
+    color: "#E9DFFF",
+  },
+  messageInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 10,
+    borderTopWidth: 0.5,
+    borderTopColor: "#eee",
+    gap: 8,
+  },
+  messageInput: {
+    flex: 1,
+    minHeight: 44,
+    maxHeight: 100,
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    color: "#222",
+    backgroundColor: "#FAFAFA",
+  },
+  sendButton: {
+    width: 45,
+    height: 45,
+    borderRadius: 23,
+    backgroundColor: "#8B5CF6",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchPage: {
+    flex: 1,
+    padding: 16,
+  },
+  pageTitle: {
+    fontSize: 24,
+    fontWeight: "bold",
+    color: "#222",
+    marginBottom: 5,
+  },
+  searchSubtitle: {
+    color: "#777",
+    marginBottom: 15,
+  },
+  searchRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    height: 48,
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    color: "#222",
+    backgroundColor: "#FAFAFA",
+  },
+  searchButton: {
+    width: 50,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: "#8B5CF6",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  peopleList: {
+    marginTop: 12,
+  },
+  personRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: "#eee",
+    gap: 12,
+  },
+  personAvatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+  },
+  personAvatarPlaceholder: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#A78BFA",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  personInfo: {
+    flex: 1,
+  },
+  personUsername: {
+    fontSize: 15,
+    fontWeight: "bold",
+    color: "#222",
+  },
+  personBio: {
+    fontSize: 12,
+    color: "#888",
+    marginTop: 3,
   },
 });
