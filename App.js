@@ -1,3 +1,4 @@
+
 import React, {
   useState,
   useEffect,
@@ -29,8 +30,6 @@ import { createClient } from "@supabase/supabase-js";
 const SUPABASE_URL =
   "https://wbemowosurxlmscwtpyp.supabase.co";
 
-// Asitti Supabase Publishable Key kee isa duraan qabdu galchi.
-// Secret key hin fayyadamin; key kee nama biraatti hin ergin.
 const SUPABASE_KEY = "sb_publishable_KeVzafiOp_ZiuUfhPBOp_Q_sjew844D";
 
 const supabase = createClient(
@@ -85,13 +84,18 @@ export default function App() {
     let mounted = true;
 
     const initialize = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
 
-      if (mounted) {
-        setUser(session?.user ?? null);
-        setLoading(false);
+        if (mounted) {
+          setUser(session?.user ?? null);
+        }
+      } catch (error) {
+        console.log("Session error:", error.message);
+      } finally {
+        if (mounted) setLoading(false);
       }
     };
 
@@ -114,7 +118,7 @@ export default function App() {
     };
   }, []);
 
-  // PROFILE
+  // LOAD PROFILE
   const loadProfile = useCallback(async () => {
     if (!user) return;
 
@@ -190,8 +194,7 @@ export default function App() {
       const response = await fetch(image.uri);
       const blob = await response.blob();
 
-      const fileName =
-        `${user.id}/${Date.now()}.jpg`;
+      const fileName = `${user.id}/${Date.now()}.jpg`;
 
       const { error: uploadError } =
         await supabase.storage
@@ -217,7 +220,6 @@ export default function App() {
       if (updateError) throw updateError;
 
       setAvatarUrl(publicUrl);
-
       Alert.alert("Success", "Profile photo updated.");
     } catch (error) {
       Alert.alert("Error", error.message);
@@ -306,7 +308,12 @@ export default function App() {
           text: "Logout",
           style: "destructive",
           onPress: async () => {
-            await supabase.auth.signOut();
+            const { error } = await supabase.auth.signOut();
+
+            if (error) {
+              Alert.alert("Logout error", error.message);
+              return;
+            }
 
             setUser(null);
             setProfile(null);
@@ -323,7 +330,8 @@ export default function App() {
       ]
     );
   };
-    // SEARCH PEOPLE
+
+  // SEARCH PEOPLE
   const searchPeople = async () => {
     const term = searchText.trim();
 
@@ -424,12 +432,9 @@ export default function App() {
 
     setChatList(list);
 
-    const totalUnread = list.reduce(
-      (sum, item) => sum + item.unread,
-      0
+    setUnreadCount(
+      list.reduce((sum, item) => sum + item.unread, 0)
     );
-
-    setUnreadCount(totalUnread);
   }, [user]);
 
   // LOAD MESSAGES
@@ -457,9 +462,7 @@ export default function App() {
 
     const unreadIds = (data || [])
       .filter(
-        (m) =>
-          m.receiver_id === user.id &&
-          !m.is_read
+        (m) => m.receiver_id === user.id && !m.is_read
       )
       .map((m) => m.id);
 
@@ -483,7 +486,7 @@ export default function App() {
   }, [user, selectedChat, loadChatList]);
 
   // OPEN CHAT
-  const openChat = async (person) => {
+  const openChat = (person) => {
     setSelectedChat(person);
     setMessages([]);
     setTyping(false);
@@ -515,7 +518,6 @@ export default function App() {
     }
 
     setMessageText("");
-
     await loadMessages();
     await loadChatList();
   };
@@ -533,23 +535,17 @@ export default function App() {
       `typing-${[user.id, selectedChat.user_id].sort().join("-")}`,
       {
         config: {
-          broadcast: {
-            self: false,
-          },
+          broadcast: { self: false },
         },
       }
     );
 
     channel
-      .on(
-        "broadcast",
-        { event: "typing" },
-        ({ payload }) => {
-          if (payload?.user_id === selectedChat.user_id) {
-            setTyping(!!payload.typing);
-          }
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        if (payload?.user_id === selectedChat.user_id) {
+          setTyping(!!payload.typing);
         }
-      )
+      })
       .subscribe();
 
     typingChannelRef.current = channel;
@@ -572,7 +568,6 @@ export default function App() {
 
   const sendTyping = async (isTyping) => {
     const channel = typingChannelRef.current;
-
     if (!channel || !user) return;
 
     await channel.send({
@@ -587,7 +582,6 @@ export default function App() {
 
   const handleMessageChange = (value) => {
     setMessageText(value);
-
     sendTyping(true);
 
     if (typingTimeoutRef.current) {
@@ -599,19 +593,29 @@ export default function App() {
     }, 1800);
   };
 
-  // REFRESH CHAT AND MESSAGES
+  // REFRESH CHAT LIST
   useEffect(() => {
     if (!user) return;
 
     loadChatList();
 
-    const interval = setInterval(() => {
-      loadChatList();
-    }, 6000);
+    const interval = setInterval(loadChatList, 6000);
 
     return () => clearInterval(interval);
   }, [user, loadChatList]);
-    // AUTH SCREEN
+
+  // REFRESH MESSAGES
+  useEffect(() => {
+    if (!user || !selectedChat) return;
+
+    loadMessages();
+
+    const interval = setInterval(loadMessages, 3500);
+
+    return () => clearInterval(interval);
+  }, [user, selectedChat, loadMessages]);
+
+  // LOADING SCREEN
   if (loading) {
     return (
       <View style={styles.center}>
@@ -621,6 +625,7 @@ export default function App() {
     );
   }
 
+  // LOGIN SCREEN
   if (!user) {
     return (
       <SafeAreaView style={styles.container}>
@@ -684,12 +689,8 @@ export default function App() {
       return (
         <KeyboardAvoidingView
           style={styles.chatScreen}
-          behavior={
-            Platform.OS === "ios" ? "padding" : "height"
-          }
-          keyboardVerticalOffset={
-            Platform.OS === "ios" ? 85 : 25
-          }
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          keyboardVerticalOffset={Platform.OS === "ios" ? 85 : 25}
         >
           <View style={styles.chatHeader}>
             <TouchableOpacity
@@ -699,11 +700,7 @@ export default function App() {
                 setTyping(false);
               }}
             >
-              <Ionicons
-                name="arrow-back"
-                size={25}
-                color="#222"
-              />
+              <Ionicons name="arrow-back" size={25} color="#222" />
             </TouchableOpacity>
 
             <View style={styles.chatAvatar}>
@@ -713,11 +710,7 @@ export default function App() {
                   style={styles.avatarImage}
                 />
               ) : (
-                <Ionicons
-                  name="person"
-                  size={22}
-                  color="#777"
-                />
+                <Ionicons name="person" size={22} color="#777" />
               )}
             </View>
 
@@ -752,8 +745,7 @@ export default function App() {
               }
             >
               {messages.map((message) => {
-                const mine =
-                  message.sender_id === user.id;
+                const mine = message.sender_id === user.id;
 
                 return (
                   <View
@@ -768,9 +760,7 @@ export default function App() {
                     <View
                       style={[
                         styles.messageBubble,
-                        mine
-                          ? styles.myBubble
-                          : styles.theirBubble,
+                        mine ? styles.myBubble : styles.theirBubble,
                       ]}
                     >
                       <Text
@@ -788,12 +778,10 @@ export default function App() {
                           mine && { color: "#E6E0FF" },
                         ]}
                       >
-                        {new Date(
-                          message.created_at
-                        ).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {new Date(message.created_at).toLocaleTimeString(
+                          [],
+                          { hour: "2-digit", minute: "2-digit" }
+                        )}
                       </Text>
                     </View>
                   </View>
@@ -821,11 +809,7 @@ export default function App() {
               {sendingMessage ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Ionicons
-                  name="send"
-                  size={21}
-                  color="#fff"
-                />
+                <Ionicons name="send" size={21} color="#fff" />
               )}
             </TouchableOpacity>
           </View>
@@ -838,11 +822,7 @@ export default function App() {
         <Text style={styles.sectionTitle}>Messages</Text>
 
         <View style={styles.searchBox}>
-          <Ionicons
-            name="search"
-            size={20}
-            color="#888"
-          />
+          <Ionicons name="search" size={20} color="#888" />
           <TextInput
             style={styles.searchInput}
             placeholder="Search people..."
@@ -851,15 +831,11 @@ export default function App() {
             onSubmitEditing={searchPeople}
           />
           <TouchableOpacity onPress={searchPeople}>
-            <Text style={styles.searchButtonText}>
-              Search
-            </Text>
+            <Text style={styles.searchButtonText}>Search</Text>
           </TouchableOpacity>
         </View>
 
-        {searching && (
-          <ActivityIndicator color="#6C4DFF" />
-        )}
+        {searching && <ActivityIndicator color="#6C4DFF" />}
 
         {searchResults.map((person) => (
           <TouchableOpacity
@@ -874,16 +850,10 @@ export default function App() {
                   style={styles.avatarImage}
                 />
               ) : (
-                <Ionicons
-                  name="person"
-                  size={22}
-                  color="#777"
-                />
+                <Ionicons name="person" size={22} color="#777" />
               )}
             </View>
-            <Text style={styles.personName}>
-              {person.username}
-            </Text>
+            <Text style={styles.personName}>{person.username}</Text>
             <Ionicons
               name="chatbubble-outline"
               size={21}
@@ -892,9 +862,7 @@ export default function App() {
           </TouchableOpacity>
         ))}
 
-        <Text style={styles.sectionTitle}>
-          Recent conversations
-        </Text>
+        <Text style={styles.sectionTitle}>Recent conversations</Text>
 
         <ScrollView>
           {chatList.map((person) => (
@@ -910,11 +878,7 @@ export default function App() {
                     style={styles.avatarImage}
                   />
                 ) : (
-                  <Ionicons
-                    name="person"
-                    size={22}
-                    color="#777"
-                  />
+                  <Ionicons name="person" size={22} color="#777" />
                 )}
               </View>
 
@@ -922,12 +886,8 @@ export default function App() {
                 <Text style={styles.personName}>
                   {person.username}
                 </Text>
-                <Text
-                  style={styles.muted}
-                  numberOfLines={1}
-                >
-                  {person.lastMessage?.content ||
-                    "Start chatting"}
+                <Text style={styles.muted} numberOfLines={1}>
+                  {person.lastMessage?.content || "Start chatting"}
                 </Text>
               </View>
 
@@ -942,9 +902,7 @@ export default function App() {
           ))}
 
           {chatList.length === 0 && (
-            <Text style={styles.emptyText}>
-              No conversations yet.
-            </Text>
+            <Text style={styles.emptyText}>No conversations yet.</Text>
           )}
         </ScrollView>
       </View>
@@ -967,16 +925,10 @@ export default function App() {
           />
         ) : (
           <View style={styles.profilePhotoPlaceholder}>
-            <Ionicons
-              name="camera"
-              size={35}
-              color="#777"
-            />
+            <Ionicons name="camera" size={35} color="#777" />
           </View>
         )}
-        <Text style={styles.photoHint}>
-          Change profile photo
-        </Text>
+        <Text style={styles.photoHint}>Change profile photo</Text>
       </TouchableOpacity>
 
       <Text style={styles.fieldLabel}>Username</Text>
@@ -1001,20 +953,18 @@ export default function App() {
         onPress={saveProfile}
         disabled={busy}
       >
-        <Text style={styles.buttonText}>
-          Save Profile
-        </Text>
+        {busy ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Text style={styles.buttonText}>Save Profile</Text>
+        )}
       </TouchableOpacity>
 
       <TouchableOpacity
         style={styles.logoutButton}
         onPress={handleLogout}
       >
-        <Ionicons
-          name="log-out-outline"
-          size={20}
-          color="#D33"
-        />
+        <Ionicons name="log-out-outline" size={20} color="#D33" />
         <Text style={styles.logoutText}>Logout</Text>
       </TouchableOpacity>
     </ScrollView>
@@ -1033,6 +983,7 @@ export default function App() {
     </View>
   );
 
+  // MAIN SCREEN
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
@@ -1044,11 +995,7 @@ export default function App() {
           onPress={() => setActiveTab("Notifications")}
           style={styles.notificationButton}
         >
-          <Ionicons
-            name="heart-outline"
-            size={27}
-            color="#222"
-          />
+          <Ionicons name="heart-outline" size={27} color="#222" />
 
           {unreadCount > 0 && (
             <View style={styles.notificationBadge}>
@@ -1062,9 +1009,7 @@ export default function App() {
 
       <View style={styles.content}>
         {activeTab === "Home" && renderHome()}
-
         {activeTab === "Messages" && renderChat()}
-
         {activeTab === "Profile" && renderProfile()}
 
         {activeTab === "Notifications" && (
@@ -1074,9 +1019,7 @@ export default function App() {
               size={45}
               color="#6C4DFF"
             />
-            <Text style={styles.sectionTitle}>
-              Notifications
-            </Text>
+            <Text style={styles.sectionTitle}>Notifications</Text>
             <Text style={styles.muted}>
               Notifications are coming soon.
             </Text>
@@ -1103,29 +1046,23 @@ export default function App() {
                 name={item.icon}
                 size={25}
                 color={
-                  activeTab === item.name
-                    ? "#6C4DFF"
-                    : "#888"
+                  activeTab === item.name ? "#6C4DFF" : "#888"
                 }
               />
 
-              {item.name === "Messages" &&
-                unreadCount > 0 && (
-                  <View style={styles.navBadge}>
-                    <Text style={styles.unreadText}>
-                      {unreadCount > 99
-                        ? "99+"
-                        : unreadCount}
-                    </Text>
-                  </View>
-                )}
+              {item.name === "Messages" && unreadCount > 0 && (
+                <View style={styles.navBadge}>
+                  <Text style={styles.unreadText}>
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </Text>
+                </View>
+              )}
             </View>
 
             <Text
               style={[
                 styles.navLabel,
-                activeTab === item.name &&
-                  styles.activeNavLabel,
+                activeTab === item.name && styles.activeNavLabel,
               ]}
             >
               {item.name}
@@ -1475,16 +1412,3 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
 });
-
-  useEffect(() => {
-    if (!user || !selectedChat) return;
-
-    loadMessages();
-
-    const interval = setInterval(() => {
-      loadMessages();
-    }, 3500);
-
-    return () => clearInterval(interval);
-  }, [user, selectedChat, loadMessages]);
-  
